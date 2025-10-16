@@ -1,56 +1,135 @@
-# PCom HTTP Client Checker
+Tema 3 - PCOM - Client Web. Comunicatie cu REST API.
 
-This repository contains checker for the PCom HTTP client homework.
+Descriere
 
-## Prerequisites
+- Aplicatie in C care comunica cu un server REST.
+- Accepta comenzi in linia de comanda (login, get\_access, get\_movie etc.).
+- Afiseaza raspunsurile intr-un format prietenos.
 
-Dependencies:
 
-- Python >= 3.7;
-- [`pexpect`](https://pexpect.readthedocs.io/en/stable/) (third party package for console automation);
-- [`pyyaml`](https://pypi.org/project/PyYAML/) (third party package for YAML);
+Compilarea
 
-It is highly recommended to use a VirtualEnv, either by using the bundled
-Makefile or by manually installing the dependencies:
-```sh
-# symply run:
-make
-# this will do the same as:
-python3 -mvenv .venv
-.venv/bin/python3 -mpip install -r requirements.txt
-# Note: you need to source activate each time you start a new terminal
-source .venv/bin/activate
-```
+- `make` sau `gcc main.c helper.c request.c buffer.c -o client -lparson`
+- Ruleaza cu `./client`.
 
-### Usage
 
-Invoke the checker on your client's compiled executable:
+Punctaj
+- .venv/bin/python3 checker.py ./client --debug --admin "valentin.ogrezeanu:8a0364f76d3e" 
+o rulare clasica ofera local un punctaj de 62 de puncte, blocandu-se la get_collection
+Extracted object: {'title': 'Top IMDB', 'owner': 'test_1747925316_6X9ZM4', 'movies': []}
+    PASSED: fields match!
+FATAL ERROR: Collection movies mismatch: [] != ['The Dark Knight', 'The Lord of the Rings 1-3']!
 
-```sh
-# !!! don't forget to source .venv/bin/activate !!!
-# first, read the tool's internal help:
-python3 checker.py --help 
-# run the checker using default settings:
-python3 checker.py ../path/to/client
-# you MUST supply a valid admin user & password!
-python3 checker.py --admin 'myadminuser:hunter2' ../path-to/client
-```
+- .venv/bin/python3 checker.py ./client --debug -i --admin "valentin.ogrezeanu:8a0364f76d3e"
+astfel va rula oferind punctajul 86/100 pierderi fiind la add_collection, get_collection
+delete_movie_from_collection
 
-The default test script uses the admin user to create a random normal test user.
-This will ensure a clean slate while doing all other tests (since the server 
-persists all edits inside a database).
 
-Alternately, you can use e.g., `--script CLEANUP` if you have a functioning
-implementation for `get_users` and `delete_user` to quickly cleanup your
-associated users & other database items.
+Flux de lucru general
 
-Also make sure to check out [the source code](./checker.py) for the
-actual details about the script(s) being tested.
+- Citeste o comanda de la tastatura.
+- Valideaza argumentele (ex. id numeric, token prezent).
+- Construieste cererea HTTP (GET/POST/DELETE) linie cu linie (sprintf + 
+compute_message).
+- Deschide socket (open_connection), trimite (send_to_server), primeste
+(receive_from_server).
+- Extrage codul HTTP (get_response_code) si corpul JSON.
+- Parseaza JSON cu Parson si afiseaza datele.
+- Inchide socket-ul la finalul comenzii.
+ 
 
-<span style="color: #A33">**Warning**: This _alpha version!_ script is just an 
-instrument used by our team to automate the homework verification process.
-If any bugs affecting its effectiveness are found, we reserve the right to
-correct them at any time (you will be notified when this is the case).
-When in doubt, use the homework text as the rightful source of truth and use the
-Moodle Forum to ask any questions.
-</span>
+Functii cheie folosite in client.c
+
+1. login / login_admin
+- se cere username si parola de la stdin.
+- se construieste un JSON cu aceste date si se trimite POST la 
+/api/v1/tema/auth/login (sau /login-admin pentru admin).
+- daca serverul raspunde cu 2xx, se extrage si retine cookie-ul 
+de sesiune pentru cererile ulterioare.
+
+2. get_access
+- se trimite GET la /api/v1/tema/auth/access cu cookie-ul in header.
+- raspunsul contine un JWT in JSON; acesta se parseaza si se pastreaza 
+intr-o variabila globala.
+
+3. get_movies
+- trimite GET la /api/v1/tema/library/movies cu header Authorization: 
+Bearer <token>.
+- a succes, parseaza JSON-ul cu cheia movies (array de obiecte {id, title}), 
+il afiseaza linie cu linie si populeaza un cache local de ID-uri.
+
+4. get_movie
+- solicitare id= de la utilizator, validare numeric.
+- GET la /api/v1/tema/library/movies/{id} cu acelasi header.
+- la 2xx, parseaza obiectul JSON (title, year, description, rating) si 
+afiseaza camp cu camp.
+
+5. add_movie
+- prompt pentru title, year, description, rating.
+- creeaza JSON cu aceste campuri si trimite POST la 
+/api/v1/tema/library/movies.
+- la 2xx afiseaza “SUCCESS: Film adaugat”, la 400 “ERROR: Date invalide 
+sau incomplete.”, la 401/403 “ERROR: Fara acces library.”.
+
+6. delete_movie
+
+Prompt id=, validare.
+- DELETE la /api/v1/tema/library/movies/{id} cu Authorization.
+- se trateaza codurile 2xx, 401/403 si 404 in mesaje dedicate.
+
+7. get_collections
+- GET la /api/v1/tema/library/collections cu header JWT.
+- aspunsul este un JSON array de obiecte {id, title, owner, movies}; 
+clientul extrage si afiseaza doar #id: title.
+
+8. get_collection
+- prompt id=, validare.
+- GET la /api/v1/tema/library/collections/{id}.
+- la succes parseaza campurile title, owner si array-ul movies (fiecare cu 
+id si title) si afiseaza totul.
+
+9. add_collection
+- prompt pentru title si num_movies, apoi cere movie_id[i] pentru fiecare.
+- inainte de POST, verifica client-side ca fiecare movie_id exista in cache-ul
+populat de get_movies; daca nu, afiseaza ERROR: Date invalide sau incomplete.
+și nu trimite cererea.
+- la validare, construieste JSON doar cu { "title": ... } si trimite POST la 
+/api/v1/tema/library/collections.
+
+10.  add_movie_to_collection
+- prompt collection_id= si movie_id=.
+- construieste JSON cu { "id": movie_id } si trimite POST la 
+/api/v1/tema/library/collections/{collection_id}/movies.
+- afiseaza “SUCCESS: Film adaugat in colectie” sau mesajele de 
+eroare 400/401/403/404.
+
+11.  delete_movie_from_collection
+- prompt pentru aceleasi doua ID-uri, apoi trimite DELETE la 
+/api/v1/tema/library/collections/{collection_id}/movies/{movie_id}.
+- afiseaza “SUCCESS: Film sters din colectie” la 2xx sau erorile specifice.
+
+
+Autentificare
+- Cookie salvat dupa login, trimis ca header Cookie:.
+- JWT obtinut prin get_access, trimis ca header Authorization: Bearer <token>.
+
+
+De ce acest Parson https://github.com/kgabis/parson
+
+- Header-only -> usor de integrat, fara dependency extern.
+- API clar (`json_parse_string`, `json_object_get_*`).
+- Permite serializare rapida pentru corpuri POST.
+- Era recomandat in enuntul temei
+
+
+Tratare erori
+
+- Verific cod HTTP (200-299 = succes).
+- Mesaje dedicate pentru 400, 401/403, 404.
+
+Fisiere principale
+
+- `client.c` - logica de comanda.
+- `helper.c` - socket & utilitare.
+- `request.c` - genereaza sabloane GET/POST.
+- `buffer.c` - acumuleaza raspunsul de la server.
